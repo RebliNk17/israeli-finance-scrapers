@@ -191,6 +191,29 @@ Every scraper returns a `ScrapingResult` (`.to_dict()` / `.to_json()`):
 
 ---
 
+## Debugging a Failed Login
+
+When a login fails, `error_type` says what kind of failure it was and `error_message` gives the details. For Max, the message also names the step and Max's own codes, e.g. `INVALID_CREDENTIALS - <Max's message> (C305 RC=11, FailProcess=3)`.
+
+For a step-by-step trace, turn on debug logging (currently Max only):
+
+```python
+import logging
+
+logging.basicConfig(level=logging.DEBUG)
+logging.getLogger("httpx").setLevel(logging.WARNING)  # show the provider's replies only
+```
+
+Each call to Max then logs one line with status codes and Max's message:
+
+```
+DEBUG:israeli_finance_scrapers.providers.cards.max:Max C305: CR={'RS': 0, 'MId': 305} {'UAuth': True, 'Status': -1, 'RC': 34, 'FailProcess': 5, 'Msg': '...'}
+```
+
+These lines never contain your username, password or card numbers. Still, check the output before you paste it into an issue, and never share credentials, tokens or ID numbers.
+
+---
+
 ## License
 
 This project is licensed under the [Apache-2.0 License](LICENSE).
