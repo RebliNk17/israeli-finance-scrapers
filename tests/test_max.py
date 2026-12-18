@@ -265,3 +265,76 @@ def test_max_foreign_currency(extra: dict, expected: tuple) -> None:
     txn = MaxScraper._map_txn(_max_item(**extra), TransactionStatus.COMPLETED)
     assert txn is not None
     assert (txn.charged_amount, txn.original_amount, txn.original_currency) == expected
+
+
+def _login_handler(c305_gen: dict, c661_do: dict):
+    def handler(req: httpx.Request) -> httpx.Response:
+        path = req.url.path
+        if path.endswith("/C305/post"):
+            return httpx.Response(200, json={"DO": {"Gen": c305_gen}, "CR": {"RS": 0}})
+        if path.endswith("/C661/post"):
+            return httpx.Response(200, json={"DO": c661_do, "CR": {"RS": 0}})
+        return httpx.Response(200, json={"DO": {}, "CR": {"RS": 0}})
+
+    return handler
+
+
+_UNREGISTERED_DEVICE = {"UAuth": True, "Status": -1, "RC": 34, "FailProcess": 5}
+
+
+@pytest.mark.parametrize(
+    ("c305_gen", "c661_do", "error_type", "message_part"),
+    [
+        # Issue #7: an enrollment reply the scraper does not know is not a wrong password.
+        (
+            _UNREGISTERED_DEVICE,
+            {"ScreenId": 7, "Gen": {"RC": 2, "Msg": "Please update the app"}},
+            "GENERAL_ERROR",
+            "Please update the app",
+        ),
+        (_UNREGISTERED_DEVICE, {}, "GENERAL_ERROR", "ScreenId=None"),
+        # Real credential rejections still report INVALID_CREDENTIALS.
+        (
+            {"UAuth": False, "Status": -1, "RC": 11, "Msg": "פרטים שגויים"},
+            {},
+            "INVALID_CREDENTIALS",
+            "פרטים שגויים",
+        ),
+        (
+            _UNREGISTERED_DEVICE,
+            {"Gen": {"RC": 11, "Msg": "שם המשתמש או הסיסמה אינם נכונים"}},
+            "INVALID_CREDENTIALS",
+            "אינם נכונים",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_max_login_failure_classification(
+    c305_gen: dict, c661_do: dict, error_type: str, message_part: str
+) -> None:
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(_login_handler(c305_gen, c661_do))
+    ) as client:
+        scraper = create_scraper("max", {"username": "u", "password": "p"}, client=client)
+        res = await scraper.scrape()
+
+    assert res.success is False
+    assert res.error_type == error_type
+    assert message_part in (res.error_message or "")
+
+
+@pytest.mark.asyncio
+async def test_max_debug_log_shows_codes_not_credentials(caplog) -> None:
+    gen = {"UAuth": True, "Status": -1, "RC": 11, "FailProcess": 3, "Msg": "message"}
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_login_handler(gen, {}))) as client:
+        scraper = create_scraper(
+            "max", {"username": "me@example.com", "password": "s3cret!"}, client=client
+        )
+        with caplog.at_level("DEBUG", logger="israeli_finance_scrapers.providers.cards.max"):
+            res = await scraper.scrape()
+
+    assert res.error_type == "INVALID_CREDENTIALS"
+    # The error itself names the step and Max's codes, even with logging off.
+    assert res.error_message == "message (C305 RC=11, FailProcess=3)"
+    assert "Max C305:" in caplog.text and "'RC': 11" in caplog.text
+    assert "me@example.com" not in caplog.text and "s3cret!" not in caplog.text

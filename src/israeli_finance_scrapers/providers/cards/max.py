@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import re
 import secrets
 import uuid
@@ -35,6 +36,11 @@ from israeli_finance_scrapers.utils import (
     normalize_currency,
     parse_il_date,
 )
+
+logger = logging.getLogger(__name__)
+
+# Reply fields safe to log: status codes and Max's own message, never personal data.
+_SAFE_GEN_FIELDS = ("UAuth", "Status", "RC", "FailProcess", "Msg")
 
 MAX_LCAPI_BASE_URL = "https://mpg.max.co.il/MPG49/DRS04/TPS2/lcapi"
 APP_ID = "505"
@@ -167,7 +173,16 @@ class MaxScraper(BaseScraper):
         )
         if resp.status_code >= 400:
             raise FinanceScraperError(f"Max C{cmd_id} failed with HTTP {resp.status_code}")
-        return resp.json()
+        res = resp.json()
+        if logger.isEnabledFor(logging.DEBUG):
+            do = res.get("DO") or {}
+            gen = do.get("Gen") or (do.get("DO305") or {}).get("Gen") or {}
+            shown = {k: gen[k] for k in _SAFE_GEN_FIELDS if k in gen}
+            for k in ("ScreenId", "ErrorMessage"):
+                if do.get(k) is not None:
+                    shown[k] = do[k]
+            logger.debug("Max C%s: CR=%s %s", cmd_id, res.get("CR"), shown)
+        return res
 
     async def login(self) -> None:
         """Authenticate via C391 -> C305 using username and password."""
@@ -220,7 +235,10 @@ class MaxScraper(BaseScraper):
         rc305 = gen305.get("RC")
         msg305 = str(gen305.get("Msg") or do305.get("ErrorMessage") or "")
         if rc305 in (4, 11, 14, 15) or "שגויים" in msg305 or "אינם נכונים" in msg305:
-            raise InvalidCredentialsError(msg305 or "Invalid Max username or password")
+            raise InvalidCredentialsError(
+                f"{msg305 or 'Invalid Max username or password'} "
+                f"(C305 RC={rc305}, FailProcess={gen305.get('FailProcess')})"
+            )
         if any(w in msg305 for w in ("נחסם", "נעול", "ננעל")):
             raise AccountBlockedError(msg305)
 
@@ -241,7 +259,10 @@ class MaxScraper(BaseScraper):
         rc661 = gen661.get("RC")
         msg661 = str(gen661.get("Msg") or do661.get("ErrorMessage") or "")
         if rc661 == 11 or "שגויים" in msg661 or "אינם נכונים" in msg661:
-            raise InvalidCredentialsError(msg661 or "Invalid Max username or password")
+            raise InvalidCredentialsError(
+                f"{msg661 or 'Invalid Max username or password'} "
+                f"(C661 RC={rc661}, FailProcess={gen661.get('FailProcess')})"
+            )
 
         if do661.get("ScreenId") == 3:
             otp_code = await self._resolve_otp_code()
@@ -270,7 +291,12 @@ class MaxScraper(BaseScraper):
             )
             return
 
-        raise InvalidCredentialsError(msg661 or msg305 or "Max login failed")
+        # Credential rejections were handled above; anything left is a reply we don't know,
+        # so say what Max answered instead of blaming the password.
+        raise FinanceScraperError(
+            f"Max login failed (C305 RC={rc305}, C661 RC={rc661}, "
+            f"ScreenId={do661.get('ScreenId')}): {msg661 or msg305 or 'no message'}"
+        )
 
     async def fetch_data(self) -> None:
         """Fetch all cards and monthly transactions via C495 and C382."""
