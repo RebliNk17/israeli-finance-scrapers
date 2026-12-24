@@ -1,4 +1,4 @@
-"""Unit tests for MaxScraper."""
+"""Unit tests for MaxScraper (onlinelcapi.max.co.il web REST API)."""
 
 from __future__ import annotations
 
@@ -14,88 +14,133 @@ from israeli_finance_scrapers import (
     TransactionType,
     create_scraper,
 )
+from israeli_finance_scrapers.providers.cards.max import MaxScraper
 
 
 @pytest.mark.asyncio
-async def test_max_registered_device_login_and_scrape() -> None:
+async def test_max_web_api_login_and_scrape() -> None:
+    seen_sids: list[str] = []
+
     def handler(req: httpx.Request) -> httpx.Response:
         path = req.url.path
-        if path.endswith("/C391/post"):
-            return httpx.Response(200, json={"DO": {}, "CR": {"RS": 0, "MId": 391}})
-        if path.endswith("/C305/post"):
+        if path == "/api/registered/clientcontext":
             return httpx.Response(
                 200,
+                headers={"Content-Type": "application/json; charset=utf-8"},
                 json={
-                    "DO": {
-                        "Gen": {
-                            "UAuth": True,
-                            "Status": 0,
-                            "RC": 0,
-                            "NewSId": "sid-rotated-1",
-                        },
-                        "DLCards": [
-                            {
-                                "Index": 0,
-                                "Number": "1234",
-                                "Name": "max executive",
-                                "Balance": "יתרת מסגרת:\n₪6,000.00 מתוך ₪10,000.00",
-                            }
-                        ],
+                    "Result": {
+                        "IsAuthenticated": False,
+                        "Version": "V4.228-RC.4.836",
                     },
-                    "CR": {"RS": 0, "MId": 305},
+                    "ReturnCode": 0,
+                    "RcDesc": None,
                 },
             )
-        if path.endswith("/C382/post"):
+        if path == "/api/login/logoff":
+            seen_sids.append(req.headers["SID"])
+            assert req.headers["CAV"] == "V4.228-RC.4.836"
+            return httpx.Response(204, headers={"Token": "prelogin-tok"})
+        if path == "/api/login/login":
+            seen_sids.append(req.headers["SID"])
+            assert req.headers["Authorization"] == "Bearer prelogin-tok"
             body = json.loads(req.content.decode())
-            month = (body.get("vars") or {}).get("month")
-            if month == "102026":
+            assert body == {"username": "user@example.com", "password": "secret", "id": None}
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                json={
+                    "Result": {"LoginStatus": 0, "LoginCode": 0},
+                    "ReturnCode": 0,
+                    "RcDesc": None,
+                },
+            )
+        if path == "/api/contents/getCategories":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                json={
+                    "result": [
+                        {"id": 1, "name": "מזון"},
+                        {"id": 2, "name": "מסעדות"},
+                    ],
+                    "returnCode": 0,
+                },
+            )
+        if path == "/api/registered/getHomePageData":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                json={
+                    "Result": {
+                        "UserCards": {
+                            "Cards": [
+                                {
+                                    "Last4Digits": "1234",
+                                    "CreditLimit": 10000.0,
+                                    "OpenToBuy": 6000.0,
+                                    "CycleSummary": [
+                                        {
+                                            "Date": "2026-10-10T00:00:00",
+                                            "CurrencySymbol": "₪",
+                                        }
+                                    ],
+                                }
+                            ]
+                        }
+                    }
+                },
+            )
+        if path == "/api/registered/transactionDetails/getTransactionsAndGraphs":
+            filter_data = json.loads(req.url.params["filterData"])
+            if filter_data["date"] == "2026-10-01":
                 return httpx.Response(
                     200,
+                    headers={"Content-Type": "application/json; charset=utf-8"},
                     json={
-                        "DO": {
-                            "Gen": {"Status": 0, "RC": 0},
-                            "Trans": {
-                                "ListCycleDate": [
-                                    {"Type": 1, "TotalTitle": "חיוב ב-10.10.26"},
-                                    {
-                                        "Type": 0,
-                                        "CNum": "1234",
-                                        "TId": "arn-111",
-                                        "OriginalARN": "arn-111",
-                                        "MerchantDescription": "חנות לדוגמה",
-                                        "CName": "מזון",
-                                        "PaymentCurrency": 376,
-                                        "PaymentDate": "2026-10-10 00:00:00",
-                                        "PurchaseDateTime": "2026-09-28T10:00:00",
-                                        "ActualPayment": "₪150.00",
-                                        "OriginalAmountDouble": 450.0,
-                                        "PlanDesc": "תשלומים",
-                                        "Comments": "תשלום 1 מתוך 3",
-                                    },
-                                ],
-                                "ListApprovals": [
-                                    {
-                                        "Type": 0,
-                                        "CNum": "1234",
-                                        "TId": "arn-222",
-                                        "OriginalARN": "arn-222",
-                                        "MerchantDescription": "קפה לדוגמה",
-                                        "CName": "מסעדות",
-                                        "PaymentCurrency": 376,
-                                        "PurchaseDateTime": "2026-10-20T09:00:00",
-                                        "ActualPayment": "₪22.50",
-                                        "OriginalAmountDouble": 22.5,
-                                        "PlanDesc": "רגילה",
-                                        "Comments": "",
-                                    }
-                                ],
-                            },
-                        },
-                        "CR": {"RS": 0, "MId": 382},
+                        "result": {
+                            "transactions": [
+                                # Summary row without planName -> ignored
+                                {"shortCardNumber": "1234", "planName": ""},
+                                {
+                                    "shortCardNumber": "1234",
+                                    "paymentDate": "2026-10-10T00:00:00",
+                                    "purchaseDate": "2026-09-28T10:00:00",
+                                    "actualPaymentAmount": 150.0,
+                                    "paymentCurrency": 376,
+                                    "originalCurrency": "ILS",
+                                    "originalAmount": 450.0,
+                                    "planName": "תשלומים",
+                                    "planTypeId": 2,
+                                    "comments": "תשלום 1 מתוך 3",
+                                    "merchantName": "חנות לדוגמה",
+                                    "categoryId": 1,
+                                    "dealData": {"arn": "arn-111"},
+                                },
+                                {
+                                    "shortCardNumber": "1234",
+                                    "paymentDate": None,
+                                    "purchaseDate": "2026-10-20T09:00:00",
+                                    "actualPaymentAmount": None,
+                                    "paymentCurrency": 376,
+                                    "originalCurrency": "ILS",
+                                    "originalAmount": 22.5,
+                                    "planName": "רגילה",
+                                    "planTypeId": 1,
+                                    "comments": "",
+                                    "merchantName": "קפה לדוגמה",
+                                    "categoryId": 2,
+                                    "dealData": {"arn": "arn-222"},
+                                },
+                            ]
+                        }
                     },
                 )
-            return httpx.Response(200, json={"DO": {"Trans": {}}, "CR": {"RS": 0, "MId": 382}})
-        return httpx.Response(200, json={"DO": {}, "CR": {"RS": 0}})
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                json={"result": {"transactions": []}},
+            )
+        return httpx.Response(404)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         scraper = create_scraper(
@@ -107,19 +152,23 @@ async def test_max_registered_device_login_and_scrape() -> None:
         res = await scraper.scrape()
 
     assert res.success is True
+    assert len(seen_sids) == 2 and seen_sids[0] != seen_sids[1]
     assert len(res.accounts) == 1
+
     acc = res.accounts[0]
     assert acc.account_number == "1234"
     assert acc.account_type == AccountType.CREDIT_CARD
     assert acc.credit_limit == 10000.0
     assert acc.open_to_buy == 6000.0
     assert acc.balance == -4000.0
+    assert acc.balance_date == "2026-10-10"
     assert len(acc.txns) == 2
 
     t0 = acc.txns[0]
     assert t0.identifier == "arn-111"
     assert t0.charged_amount == -150.0
     assert t0.original_amount == -450.0
+    assert t0.category == "מזון"
     assert t0.type == TransactionType.INSTALLMENTS
     assert t0.installments is not None
     assert (t0.installments.number, t0.installments.total) == (1, 3)
@@ -127,94 +176,19 @@ async def test_max_registered_device_login_and_scrape() -> None:
     t1 = acc.txns[1]
     assert t1.status == TransactionStatus.PENDING
     assert t1.charged_amount == -22.5
+    assert t1.original_amount == -22.5
+    assert t1.category == "מסעדות"
 
 
-@pytest.mark.asyncio
-async def test_max_random_device_id_and_one_time_enrollment() -> None:
-    s1 = create_scraper("max", {"username": "u", "password": "p"})
-    s2 = create_scraper("max", {"username": "u", "password": "p"})
-    assert s1._did.startswith("LC_")
-    assert s1._did != s2._did
-    assert s1._fpr != s2._fpr
-
-    def handler(req: httpx.Request) -> httpx.Response:
-        path = req.url.path
-        if path.endswith("/C391/post"):
-            return httpx.Response(200, json={"DO": {}, "CR": {"RS": 0, "MId": 391}})
-        if path.endswith("/C305/post"):
-            return httpx.Response(
-                200,
-                json={
-                    "DO": {
-                        "Gen": {
-                            "UAuth": True,
-                            "Status": -1,
-                            "RC": 34,
-                            "FailProcess": 5,
-                        }
-                    },
-                    "CR": {"RS": 0, "MId": 305},
-                },
-            )
-        if path.endswith("/C660/post"):
-            return httpx.Response(200, json={"DO": {}, "CR": {"RS": 0, "MId": 660}})
-        if path.endswith("/C661/post"):
-            return httpx.Response(
-                200,
-                json={"DO": {"ScreenId": 3, "Gen": {"RC": 0}}, "CR": {"RS": 0, "MId": 661}},
-            )
-        if path.endswith("/C666/post"):
-            return httpx.Response(
-                200,
-                json={
-                    "DO": {
-                        "DO305": {
-                            "Gen": {"UAuth": True, "Status": 0, "RC": 0, "NewSId": "sid-enrolled"},
-                            "DLCards": [
-                                {
-                                    "Index": 0,
-                                    "Number": "9999",
-                                    "Name": "max card",
-                                    "Balance": "יתרת מסגרת:\n₪7,000.00 מתוך ₪10,000.00",
-                                }
-                            ],
-                        }
-                    },
-                    "CR": {"RS": 0, "MId": 666},
-                },
-            )
-        if path.endswith("/C382/post"):
-            return httpx.Response(200, json={"DO": {"Trans": {}}, "CR": {"RS": 0, "MId": 382}})
-        return httpx.Response(200, json={"DO": {}, "CR": {"RS": 0}})
-
-    async def resolve_otp() -> str:
-        return "123456"
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        scraper = create_scraper(
-            "max",
-            {"username": "user@example.com", "password": "secret"},
-            ScraperOptions(start_date="2026-10-01", otp_code_resolver=resolve_otp),
-            client=client,
-        )
-        res = await scraper.scrape()
-
-    assert res.success is True
-    assert scraper.refreshed_long_term_token is not None
-    tok = json.loads(scraper.refreshed_long_term_token)
-    assert tok["dId"].startswith("LC_")
-    assert len(tok["fpr"]) == 64
-
-
-def _max_item(**extra) -> dict:
+def _max_item(**extra: object) -> dict[str, object]:
     return {
-        "Type": 0,
-        "CNum": "1234",
-        "MerchantDescription": "SEVEN BANK",
-        "PurchaseDateTime": "2026-10-01T10:00:00",
-        "PaymentDate": "2026-11-10 00:00:00",
-        "PlanDesc": "רגילה",
-        "Comments": "",
+        "shortCardNumber": "1234",
+        "merchantName": "SEVEN BANK",
+        "purchaseDate": "2026-10-01T10:00:00",
+        "paymentDate": "2026-11-10T00:00:00",
+        "planName": "רגילה",
+        "planTypeId": 1,
+        "comments": "",
         **extra,
     }
 
@@ -225,95 +199,137 @@ def _max_item(**extra) -> dict:
         # A foreign purchase billed in shekels: the purchase currency is not the bill's.
         (
             {
-                "PaymentCurrency": 376,
-                "ActualPayment": "₪195.00",
-                "OriginalAmountDouble": 10000.0,
-                "OriginalCurrency": "JPY",
+                "paymentCurrency": 376,
+                "actualPaymentAmount": "₪195.00",
+                "originalAmount": 10000.0,
+                "originalCurrency": "JPY",
             },
             (-195.0, -10000.0, "JPY"),
         ),
         # The purchase currency carried only as a symbol on the original amount.
         (
-            {"PaymentCurrency": 376, "ActualPayment": "₪195.00", "OriginalAmount": "¥10,000"},
+            {"paymentCurrency": 376, "actualPaymentAmount": "₪195.00", "originalAmount": "¥10,000"},
             (-195.0, -10000.0, "JPY"),
         ),
-        # A numeric purchase currency code outside the old four-currency table.
+        # A numeric purchase currency code outside USD/EUR/GBP.
         (
             {
-                "PaymentCurrency": 376,
-                "ActualPayment": "₪36.40",
-                "OriginalAmountDouble": 8.5,
-                "OriginalCurrency": 756,
+                "paymentCurrency": 376,
+                "actualPaymentAmount": "₪36.40",
+                "originalAmount": 8.5,
+                "originalCurrency": 756,
             },
             (-36.4, -8.5, "CHF"),
         ),
         # A dollar-billed charge: no separate purchase currency, the bill's applies.
         (
-            {"PaymentCurrency": 840, "ActualPayment": "$12.00", "OriginalAmountDouble": 12.0},
+            {
+                "paymentCurrency": 840,
+                "actualPaymentAmount": "$12.00",
+                "originalAmount": 12.0,
+                "originalCurrency": None,
+            },
             (-12.0, -12.0, "USD"),
         ),
         # A plain shekel charge.
         (
-            {"PaymentCurrency": 376, "ActualPayment": "₪22.50", "OriginalAmountDouble": 22.5},
+            {
+                "paymentCurrency": 376,
+                "actualPaymentAmount": 22.5,
+                "originalAmount": 22.5,
+                "originalCurrency": "ILS",
+            },
             (-22.5, -22.5, "ILS"),
+        ),
+        # A completed monthly fee waived/discounted to zero bills 0, not originalAmount.
+        (
+            {
+                "paymentCurrency": 376,
+                "actualPaymentAmount": 0.0,
+                "originalAmount": 19.9,
+                "originalCurrency": "ILS",
+            },
+            (0.0, -19.9, "ILS"),
+        ),
+        # A refund reports positive amounts.
+        (
+            {
+                "paymentCurrency": 376,
+                "actualPaymentAmount": -50.0,
+                "originalAmount": -50.0,
+                "originalCurrency": "ILS",
+            },
+            (50.0, 50.0, "ILS"),
         ),
     ],
 )
-def test_max_foreign_currency(extra: dict, expected: tuple) -> None:
-    from israeli_finance_scrapers.providers.cards.max import MaxScraper
-
-    txn = MaxScraper._map_txn(_max_item(**extra), TransactionStatus.COMPLETED)
+def test_max_amounts_and_foreign_currency(extra: dict[str, object], expected: tuple) -> None:
+    txn = MaxScraper._map_txn(_max_item(**extra))
     assert txn is not None
     assert (txn.charged_amount, txn.original_amount, txn.original_currency) == expected
 
 
-def _login_handler(c305_gen: dict, c661_do: dict):
+def _login_handler(login_payload: dict[str, object]):
     def handler(req: httpx.Request) -> httpx.Response:
         path = req.url.path
-        if path.endswith("/C305/post"):
-            return httpx.Response(200, json={"DO": {"Gen": c305_gen}, "CR": {"RS": 0}})
-        if path.endswith("/C661/post"):
-            return httpx.Response(200, json={"DO": c661_do, "CR": {"RS": 0}})
-        return httpx.Response(200, json={"DO": {}, "CR": {"RS": 0}})
+        if path == "/api/registered/clientcontext":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "application/json"},
+                json={"Result": {"IsAuthenticated": False, "Version": "V4.228"}, "ReturnCode": 0},
+            )
+        if path == "/api/login/logoff":
+            return httpx.Response(204)
+        if path == "/api/login/login":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "application/json"},
+                json=login_payload,
+            )
+        return httpx.Response(404)
 
     return handler
 
 
-_UNREGISTERED_DEVICE = {"UAuth": True, "Status": -1, "RC": 34, "FailProcess": 5}
-
-
 @pytest.mark.parametrize(
-    ("c305_gen", "c661_do", "error_type", "message_part"),
+    ("login_payload", "error_type", "message_part"),
     [
-        # Issue #7: an enrollment reply the scraper does not know is not a wrong password.
         (
-            _UNREGISTERED_DEVICE,
-            {"ScreenId": 7, "Gen": {"RC": 2, "Msg": "Please update the app"}},
+            {"ReturnCode": 0, "Result": {"LoginStatus": 4, "LoginCode": 11}, "RcDesc": None},
+            "INVALID_CREDENTIALS",
+            "LoginCode=11",
+        ),
+        (
+            {"ReturnCode": 0, "Result": {"LoginStatus": 1, "LoginCode": 0}, "RcDesc": None},
+            "CHANGE_PASSWORD",
+            "expired",
+        ),
+        (
+            {
+                "ReturnCode": 0,
+                "Result": {"LoginStatus": 4, "LoginCode": 99},
+                "RcDesc": "החשבון נחסם",
+            },
+            "ACCOUNT_BLOCKED",
+            "נחסם",
+        ),
+        (
+            {
+                "ReturnCode": 9,
+                "Result": {"LoginStatus": 99, "LoginCode": 0},
+                "RcDesc": "System maintenance",
+            },
             "GENERAL_ERROR",
-            "Please update the app",
-        ),
-        (_UNREGISTERED_DEVICE, {}, "GENERAL_ERROR", "ScreenId=None"),
-        # Real credential rejections still report INVALID_CREDENTIALS.
-        (
-            {"UAuth": False, "Status": -1, "RC": 11, "Msg": "פרטים שגויים"},
-            {},
-            "INVALID_CREDENTIALS",
-            "פרטים שגויים",
-        ),
-        (
-            _UNREGISTERED_DEVICE,
-            {"Gen": {"RC": 11, "Msg": "שם המשתמש או הסיסמה אינם נכונים"}},
-            "INVALID_CREDENTIALS",
-            "אינם נכונים",
+            "System maintenance",
         ),
     ],
 )
 @pytest.mark.asyncio
 async def test_max_login_failure_classification(
-    c305_gen: dict, c661_do: dict, error_type: str, message_part: str
+    login_payload: dict[str, object], error_type: str, message_part: str
 ) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.MockTransport(_login_handler(c305_gen, c661_do))
+        transport=httpx.MockTransport(_login_handler(login_payload))
     ) as client:
         scraper = create_scraper("max", {"username": "u", "password": "p"}, client=client)
         res = await scraper.scrape()
@@ -325,8 +341,8 @@ async def test_max_login_failure_classification(
 
 @pytest.mark.asyncio
 async def test_max_debug_log_shows_codes_not_credentials(caplog) -> None:
-    gen = {"UAuth": True, "Status": -1, "RC": 11, "FailProcess": 3, "Msg": "message"}
-    async with httpx.AsyncClient(transport=httpx.MockTransport(_login_handler(gen, {}))) as client:
+    payload = {"ReturnCode": 0, "Result": {"LoginStatus": 4, "LoginCode": 11}, "RcDesc": "bad"}
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_login_handler(payload))) as client:
         scraper = create_scraper(
             "max", {"username": "me@example.com", "password": "s3cret!"}, client=client
         )
@@ -334,7 +350,6 @@ async def test_max_debug_log_shows_codes_not_credentials(caplog) -> None:
             res = await scraper.scrape()
 
     assert res.error_type == "INVALID_CREDENTIALS"
-    # The error itself names the step and Max's codes, even with logging off.
-    assert res.error_message == "message (C305 RC=11, FailProcess=3)"
-    assert "Max C305:" in caplog.text and "'RC': 11" in caplog.text
+    assert "LoginStatus=4" in (res.error_message or "")
+    assert "LoginCode=11" in caplog.text
     assert "me@example.com" not in caplog.text and "s3cret!" not in caplog.text

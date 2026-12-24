@@ -17,7 +17,7 @@ Unified, modern async Python library to scrape Israeli banks, credit cards, and 
 | `onezero` | One Zero Bank | וואן זירו | Bank | GraphQL API + mTLS, SMS OTP + 10-year `otpLongTermToken` (`idToken`) |
 | `pepper` | Pepper Bank | פפר | Bank | Transmit Security v2 + GraphQL (`phoneNumber` + `password`), SMS OTP + persistent `otpLongTermToken` |
 | `visa_cal` | Visa Cal | ויזה כאל | Credit Card | Mobile REST API (`username` + `password` OR `id` + `card4Digits` SMS OTP) + persistent `otpLongTermToken` (`bioLogin`) |
-| `max` | Max (Leumi Card) | מקס | Credit Card | Mobile REST API (`lcapi`, `username` + `password`) + persistent device fingerprint (`otpLongTermToken`) |
+| `max` | Max (Leumi Card) | מקס | Credit Card | Web REST API (`onlinelcapi.max.co.il`, `username` + `password`) |
 | `isracard` | Isracard | ישראכרט | Credit Card | Mobile REST API (`ring.isracard.co.il`, `id` + `card6Digits` + `password` OR SMS OTP) + persistent `otpLongTermToken` |
 | `amex` | American Express IL | אמריקן אקספרס | Credit Card | Mobile REST API (`ring.americanexpress.co.il`, `id` + `card6Digits` + `password` OR SMS OTP) + persistent `otpLongTermToken` |
 | `haphoenix` | The Phoenix | הפניקס | Pension & Savings | SMS OTP (`id` + `phoneNumber`) + 6-month `otpLongTermToken` |
@@ -193,7 +193,7 @@ Every scraper returns a `ScrapingResult` (`.to_dict()` / `.to_json()`):
 
 ## Debugging a Failed Login
 
-When a login fails, `error_type` says what kind of failure it was and `error_message` gives the details. For Max, the message also names the step and Max's own codes, e.g. `INVALID_CREDENTIALS - <Max's message> (C305 RC=11, FailProcess=3)`.
+When a login fails, `error_type` says what kind of failure it was and `error_message` gives the details. For Max, the message also includes Max's own status codes, e.g. `INVALID_CREDENTIALS - <Max's message> (LoginStatus=4, LoginCode=11)`.
 
 For a step-by-step trace, turn on debug logging (currently Max only):
 
@@ -204,10 +204,10 @@ logging.basicConfig(level=logging.DEBUG)
 logging.getLogger("httpx").setLevel(logging.WARNING)  # show the provider's replies only
 ```
 
-Each call to Max then logs one line with status codes and Max's message:
+Max login then logs status codes and Max's message:
 
 ```
-DEBUG:israeli_finance_scrapers.providers.cards.max:Max C305: CR={'RS': 0, 'MId': 305} {'UAuth': True, 'Status': -1, 'RC': 34, 'FailProcess': 5, 'Msg': '...'}
+DEBUG:israeli_finance_scrapers.providers.cards.max:Max web login: ReturnCode=0 LoginStatus=4 LoginCode=11 RcDesc=None
 ```
 
 These lines never contain your username, password or card numbers. Still, check the output before you paste it into an issue, and never share credentials, tokens or ID numbers.
