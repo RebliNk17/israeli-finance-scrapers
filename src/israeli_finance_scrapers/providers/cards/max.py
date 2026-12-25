@@ -454,8 +454,17 @@ class MaxScraper(BaseScraper):
         actual_parsed = _parse_optional_amount(raw.get("actualPaymentAmount"))
         orig_parsed = _parse_optional_amount(raw.get("originalAmount"))
 
-        if is_pending and (actual_parsed is None or actual_parsed == 0.0):
-            actual_amt = orig_parsed if orig_parsed is not None else 0.0
+        payment_currency = (
+            normalize_currency(raw.get("paymentCurrency"), default=None)
+            or currency_from_amount_text(raw.get("actualPaymentAmount"))
+            or "ILS"
+        )
+        currency = _original_currency(raw, payment_currency)
+
+        if is_pending and not actual_parsed:
+            # Not billed yet, so the purchase amount stands in for the charge. A foreign one is
+            # in another currency: 0 until Max converts it, or ¥10,000 would read as ₪10,000.
+            actual_amt = (orig_parsed or 0.0) if currency == payment_currency else 0.0
         elif actual_parsed is not None:
             # Completed charge: preserve 0.0 when a charge was discounted/waived to zero.
             actual_amt = actual_parsed
@@ -472,13 +481,6 @@ class MaxScraper(BaseScraper):
             original_amount = abs(orig_amt)
         else:
             original_amount = -abs(orig_amt)
-
-        payment_currency = (
-            normalize_currency(raw.get("paymentCurrency"), default=None)
-            or currency_from_amount_text(raw.get("actualPaymentAmount"))
-            or "ILS"
-        )
-        currency = _original_currency(raw, payment_currency)
 
         desc = str(raw.get("merchantName") or "").strip()
         comments = str(raw.get("comments") or "").strip()
@@ -519,6 +521,7 @@ class MaxScraper(BaseScraper):
             original_amount=original_amount,
             original_currency=currency,
             charged_amount=charged_amount,
+            charged_currency=payment_currency,
             description=desc,
             memo=memo,
             status=status,
