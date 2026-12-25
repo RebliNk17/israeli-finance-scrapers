@@ -46,6 +46,7 @@ class Transaction:
     installments: InstallmentsInfo | None = None
     category: str | None = None
     raw_data: dict[str, Any] | None = None
+    charged_currency: str | None = None  # of charged_amount; None = the account's currency
 
     def to_dict(self) -> dict[str, Any]:
         res = asdict(self)

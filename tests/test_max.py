@@ -269,6 +269,39 @@ def test_max_amounts_and_foreign_currency(extra: dict[str, object], expected: tu
     assert (txn.charged_amount, txn.original_amount, txn.original_currency) == expected
 
 
+@pytest.mark.parametrize(
+    ("extra", "charged", "currency"),
+    [
+        # Not converted yet: the yen amount is not a shekel charge.
+        ({"originalAmount": 10000.0, "originalCurrency": "JPY"}, 0.0, "ILS"),
+        ({"originalAmount": "¥10,000", "actualPaymentAmount": 0.0}, 0.0, "ILS"),
+        # Already converted, or billed in the purchase's own currency: the amount is known.
+        (
+            {"originalAmount": 10000.0, "originalCurrency": "JPY", "actualPaymentAmount": 195.0},
+            -195.0,
+            "ILS",
+        ),
+        ({"originalAmount": 12.0, "originalCurrency": "USD", "paymentCurrency": 840}, -12.0, "USD"),
+        ({"originalAmount": 22.5, "originalCurrency": "ILS"}, -22.5, "ILS"),
+    ],
+)
+def test_max_pending_foreign_charge(
+    extra: dict[str, object], charged: float, currency: str
+) -> None:
+    txn = MaxScraper._map_txn(_max_item(**{"paymentDate": None, **extra}))
+    assert txn is not None
+    assert txn.status == TransactionStatus.PENDING
+    assert (txn.charged_amount, txn.charged_currency) == (charged, currency)
+
+
+def test_max_charged_currency_is_the_bills() -> None:
+    usd = MaxScraper._map_txn(
+        _max_item(paymentCurrency=840, actualPaymentAmount=12.0, originalAmount=12.0)
+    )
+    assert usd is not None
+    assert (usd.charged_amount, usd.charged_currency) == (-12.0, "USD")
+
+
 def _login_handler(login_payload: dict[str, object]):
     def handler(req: httpx.Request) -> httpx.Response:
         path = req.url.path
